@@ -16,14 +16,34 @@ use crate::gst_util;
 const RETRY_MIN: Duration = Duration::from_secs(1);
 /// A destination that keeps failing is tried (and logged) this seldom at most.
 const RETRY_MAX: Duration = Duration::from_secs(10);
+/// An attempt that lasted this long was waiting for the peer, not failing outright.
+const WAITED: Duration = Duration::from_secs(2);
+/// Retry delay after such an attempt: a peer behind a relay is only met while we are connecting.
+const RETRY_WAITING: Duration = Duration::from_millis(200);
+/// Attempts that never connect are logged this seldom.
+const LOG_EVERY: Duration = Duration::from_secs(60);
 
 pub struct Output {
     pub name: String,
     source: Arc<Mutex<Option<gst_app::AppSrc>>>,
     sink: Arc<Mutex<Option<gst::Element>>>,
     running: Arc<AtomicBool>,
+    connected: Arc<AtomicBool>,
     bytes: Arc<AtomicU64>,
     restarts: Arc<AtomicU64>,
+}
+
+/// One datagram of MPEG-TS null packets: no programme data and no timestamps.
+fn filler() -> gst::Buffer {
+    let mut packet = [0xffu8; 188];
+    packet[..4].copy_from_slice(&[0x47, 0x1f, 0xff, 0x10]);
+    gst::Buffer::from_slice(packet.repeat(7))
+}
+
+/// SRT reports socket statistics (or, as listener, its callers) only once there is a peer.
+fn has_peer(sink: &gst::Element) -> bool {
+    let stats = sink.property::<gst::Structure>("stats");
+    stats.has_field("rtt-ms") || stats.has_field("callers")
 }
 
 fn build(cfg: &OutputConfig) -> Result<(gst::Pipeline, gst_app::AppSrc, gst::Element)> {
@@ -33,6 +53,9 @@ fn build(cfg: &OutputConfig) -> Result<(gst::Pipeline, gst_app::AppSrc, gst::Ele
     )?;
     let sink = gst_util::by_name(&pipeline, "out")?;
     sink.set_property("uri", &cfg.url);
+    // srtsink's own reconnect keeps the buffer it was writing and sends it to the next receiver,
+    // with timestamps from before the gap. Fail instead: the pipeline is rebuilt with nothing in it.
+    sink.set_property("auto-reconnect", false);
     let source = gst_util::by_name(&pipeline, "in")?
         .downcast::<gst_app::AppSrc>()
         .map_err(|_| anyhow::anyhow!("not an appsrc"))?;
@@ -46,17 +69,20 @@ impl Output {
             source: Arc::default(),
             sink: Arc::default(),
             running: Arc::default(),
+            connected: Arc::default(),
             bytes: Arc::default(),
             restarts: Arc::default(),
         };
-        let (source, sink, running, restarts) = (
+        let (source, sink, running, connected, restarts) = (
             output.source.clone(),
             output.sink.clone(),
             output.running.clone(),
+            output.connected.clone(),
             output.restarts.clone(),
         );
         std::thread::Builder::new().name(cfg.name.clone()).spawn(move || {
             let mut retry = RETRY_MIN;
+            let mut logged: Option<Instant> = None;
             loop {
             let started = Instant::now();
             match build(&cfg) {
@@ -68,7 +94,11 @@ impl Output {
                         if let Some(bus) = pipeline.bus() {
                             if let Some(msg) = bus.timed_pop_filtered(gst::ClockTime::NONE, &[gst::MessageType::Error, gst::MessageType::Eos]) {
                                 if let gst::MessageView::Error(e) = msg.view() {
-                                    tracing::warn!(output = %cfg.name, error = %gst_util::redact(&e.error().to_string()), "output failed, retrying");
+                                    let lost = connected.load(Ordering::Relaxed);
+                                    if lost || logged.is_none_or(|at| at.elapsed() >= LOG_EVERY) {
+                                        logged = Some(Instant::now());
+                                        tracing::warn!(output = %cfg.name, error = %gst_util::redact(&e.error().to_string()), "output failed, retrying");
+                                    }
                                 }
                             }
                         }
@@ -78,24 +108,39 @@ impl Output {
                     running.store(false, Ordering::Relaxed);
                     *source.lock().unwrap() = None;
                     *sink.lock().unwrap() = None;
+                    connected.store(false, Ordering::Relaxed);
                     let _ = pipeline.set_state(gst::State::Null);
                 }
                 Err(e) => tracing::error!(output = %cfg.name, error = %gst_util::redact(&e.to_string()), "cannot build output"),
             }
             restarts.fetch_add(1, Ordering::Relaxed);
-            // An output that worked for a while is retried at once again.
-            if started.elapsed() > RETRY_MAX {
+            if started.elapsed() >= WAITED {
+                std::thread::sleep(RETRY_WAITING);
                 retry = RETRY_MIN;
+            } else {
+                std::thread::sleep(retry);
+                retry = (retry * 2).min(RETRY_MAX);
             }
-            std::thread::sleep(retry);
-            retry = (retry * 2).min(RETRY_MAX);
         }})?;
         Ok(output)
     }
 
-    /// Never blocks. Data is dropped while the output is down.
+    /// Never blocks. While there is no peer the data is replaced by null packets: srtsink only
+    /// connects when it has something to write, and it holds on to that buffer until a peer is
+    /// there. A held programme buffer would reach the receiver with old timestamps.
     pub fn send(&self, mut buffer: gst::Buffer) {
         let source = self.source.lock().unwrap().clone();
+        if !self.connected.load(Ordering::Relaxed) {
+            let sink = self.sink.lock().unwrap().clone();
+            if sink.is_some_and(|s| has_peer(&s)) {
+                self.connected.store(true, Ordering::Relaxed);
+            } else {
+                if let Some(source) = source {
+                    let _ = source.push_buffer(filler());
+                }
+                return;
+            }
+        }
         if let Some(source) = source {
             self.bytes
                 .fetch_add(buffer.size() as u64, Ordering::Relaxed);
@@ -118,6 +163,7 @@ impl Output {
         serde_json::json!({
             "name": self.name,
             "running": self.running.load(Ordering::Relaxed),
+            "connected": self.connected.load(Ordering::Relaxed),
             "bytesQueued": self.bytes.load(Ordering::Relaxed),
             "srtBytesSent": sent,
             "restarts": self.restarts.load(Ordering::Relaxed),

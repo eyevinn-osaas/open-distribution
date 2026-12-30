@@ -93,11 +93,13 @@ impl VideoBackend {
         }
     }
 
+    /// The H.264 profile is fixed here: left open, NVENC ends up in constrained baseline.
     pub fn encoder(&self, name: &str) -> String {
-        match self {
-            Self::Nvidia { encoder } => format!("{encoder} name={name}"),
-            Self::Cpu => format!("x264enc name={name}"),
-        }
+        let element = match self {
+            Self::Nvidia { encoder } => encoder,
+            Self::Cpu => "x264enc",
+        };
+        format!("{element} name={name} ! video/x-h264,profile=high")
     }
 
     /// Low latency CBR with a fixed closed GOP, so that IDR frames line up across renditions.
@@ -153,7 +155,7 @@ fn probe_nvidia(encoder: &str) -> Result<(), String> {
     }
     let description = format!(
         "cudacompositor name=c ! video/x-raw(memory:CUDAMemory),format=NV12,width=640,height=360 \
-         ! cudaconvertscale ! video/x-raw(memory:CUDAMemory),format=NV12,width=320,height=180 ! {encoder} ! fakesink \
+         ! cudaconvertscale ! video/x-raw(memory:CUDAMemory),format=NV12,width=320,height=180 ! {encoder} ! video/x-h264,profile=high ! fakesink \
          videotestsrc num-buffers=10 ! video/x-raw,format=NV12,width=640,height=360 ! cudaupload ! c. \
          videotestsrc num-buffers=10 ! video/x-raw,format=BGRA,width=640,height=360 ! cudaupload ! c."
     );
