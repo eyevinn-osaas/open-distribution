@@ -46,10 +46,12 @@ fn has_peer(sink: &gst::Element) -> bool {
     stats.has_field("rtt-ms") || stats.has_field("callers")
 }
 
+/// `wait-for-connection` must stay on: with it off, `srtsink` busy loops for as long as the socket
+/// is connecting, which behind an SRT Splice relay is until a subscriber arrives.
 fn build(cfg: &OutputConfig) -> Result<(gst::Pipeline, gst_app::AppSrc, gst::Element)> {
     let pipeline = gst_util::launch(
         "appsrc name=in format=time is-live=true do-timestamp=true max-buffers=2000 leaky-type=downstream \
-         caps=video/mpegts,systemstream=true,packetsize=188 ! srtsink name=out sync=false async=false wait-for-connection=false",
+         caps=video/mpegts,systemstream=true,packetsize=188 ! srtsink name=out sync=false async=false wait-for-connection=true",
     )?;
     let sink = gst_util::by_name(&pipeline, "out")?;
     sink.set_property("uri", &cfg.url);
