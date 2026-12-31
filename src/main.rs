@@ -4,8 +4,10 @@ mod config;
 mod graphics;
 mod gst_util;
 mod input;
+mod monitor;
 mod output;
 mod program;
+mod thumbnail;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -14,17 +16,20 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use gstreamer as gst;
 use gstreamer::prelude::*;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 /// The process exits if the program pipeline produces nothing for this long, so the platform
 /// restarts it.
 const WATCHDOG: Duration = Duration::from_secs(20);
 
 fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
+    tracing_subscriber::registry()
+        .with(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
-        .with_writer(std::io::stderr)
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
+        .with(monitor::LogBuffer)
         .init();
     gst::init()?;
 
@@ -111,6 +116,8 @@ async fn run() -> Result<()> {
         backend: backend.name(),
         backend_problem,
         ready: AtomicBool::new(false),
+        sampler: Default::default(),
+        started: Instant::now(),
     });
     tokio::spawn(watchdog(app.clone()));
 

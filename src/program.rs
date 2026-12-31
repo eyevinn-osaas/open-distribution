@@ -13,6 +13,7 @@ use crate::backend::VideoBackend;
 use crate::config::{Config, Size};
 use crate::gst_util::{self, SharedContext};
 use crate::output::Output;
+use crate::thumbnail::Thumbnailer;
 
 /// Transparent frame used to start with and to clear the graphics layer.
 const BLANK: Size = Size {
@@ -27,6 +28,8 @@ pub struct Program {
     graphics_in: gst_app::AppSrc,
     pub outputs: Vec<Arc<Output>>,
     pub muxed_buffers: Arc<AtomicU64>,
+    pub input_thumbnail: Option<Arc<Thumbnailer>>,
+    pub program_thumbnail: Option<Arc<Thumbnailer>>,
 }
 
 pub const AUDIO_CAPS: &str = "audio/x-raw,format=S16LE,rate=48000,channels=2,layout=interleaved";
@@ -49,7 +52,8 @@ fn description(cfg: &Config, backend: VideoBackend) -> String {
          audiomixer name=amix force-live=true ignore-inactive-pads=true latency=200000000 ! {AUDIO_CAPS} \
          ! audioconvert ! avenc_aac name=aenc ! aacparse ! tee name=a \
          audiotestsrc is-live=true wave=silence ! {AUDIO_CAPS} ! queue ! amix. \
-         appsrc name=audio_in format=time is-live=true max-buffers=200 leaky-type=downstream ! queue ! amix. ",
+         appsrc name=audio_in format=time is-live=true max-buffers=200 leaky-type=downstream ! queue ! amix. \
+         v. ! queue leaky=downstream max-size-buffers=1 ! appsink name=stills sync=false async=false max-buffers=1 drop=true ",
         compositor = backend.compositor(),
         fps = cfg.fps,
         p0 = pad(0, ""),
@@ -126,6 +130,23 @@ impl Program {
             outputs.push(output);
         }
 
+        let program_thumbnail = Thumbnailer::optional("program", backend, context);
+        let stills = program_thumbnail.clone();
+        gst_util::by_name(&pipeline, "stills")?
+            .downcast::<gst_app::AppSink>()
+            .map_err(|_| anyhow::anyhow!("not an appsink"))?
+            .set_callbacks(
+                gst_app::AppSinkCallbacks::builder()
+                    .new_sample(move |sink| {
+                        let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                        if let (Some(stills), Some(buffer)) = (&stills, sample.buffer_owned()) {
+                            stills.offer(&buffer, sample.caps());
+                        }
+                        Ok(gst::FlowSuccess::Ok)
+                    })
+                    .build(),
+            );
+
         let program = Self {
             pipeline,
             video_in,
@@ -133,6 +154,8 @@ impl Program {
             graphics_in,
             outputs,
             muxed_buffers,
+            input_thumbnail: Thumbnailer::optional("input", backend, context),
+            program_thumbnail,
         };
         Ok(program)
     }

@@ -23,6 +23,7 @@ pub struct InputStats {
     pub video_frames: AtomicU64,
     pub audio_buffers: AtomicU64,
     pub restarts: AtomicU64,
+    pub last_video: Mutex<Option<Instant>>,
 }
 
 /// Maps input timestamps onto the program timeline. One offset for audio and video keeps them in sync.
@@ -160,6 +161,10 @@ fn forward(
                 program.video_in.set_caps(Some(&caps.to_owned()));
             }
         }
+        if let Some(stills) = &program.input_thumbnail {
+            stills.offer(&buffer, sample.caps());
+        }
+        *stats.last_video.lock().unwrap() = Some(Instant::now());
         let _ = program.video_in.push_buffer(buffer);
         stats.video_frames.fetch_add(1, Ordering::Relaxed);
     } else {

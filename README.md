@@ -42,6 +42,9 @@ curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 
 Also `/graphics/update`, `/graphics/stop`, `/graphics/play`, `/graphics/clear` and `/status`.
 
+A monitor page with stills, resource use, warnings and the SRT addresses is at `/monitor`
+([details](docs/BLOCK.md#monitor-page)).
+
 ## Limits of this version
 
 - Audio is re-encoded to AAC (no passthrough yet).

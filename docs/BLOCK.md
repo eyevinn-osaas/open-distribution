@@ -40,6 +40,20 @@ Add `&passphrase=...&latency=...` as needed and store the whole URL as a secret.
 Open points: whether the Ubuntu build of the `nvcodec` plugin and NVRTC work with the node's
 driver; whether decoder output crosses into the program pipeline without a copy; CEF sandboxing.
 
+## Monitor page
+
+`GET /monitor` asks for `CONTROL_API_TOKEN` and then shows, every two seconds: stills of the input
+and of the program, CPU and memory of the container, GPU, NVENC and NVDEC use (from `nvidia-smi`,
+for the whole card), active alerts, recent warnings and errors, and the SRT addresses. For a splice
+stream the address shown is the other end: `m=request` for an output, `m=publish` for the input.
+
+The stills are single H.264 pictures made by the video backend, so uncompressed video stays in GPU
+memory, and they are only made while somebody is looking. The browser decodes them with WebCodecs,
+which needs HTTPS or localhost.
+
+On a platform that guards paths, leave `/monitor` behind the platform sign-in. The page sends the
+control token in `X-Control-Token`, so `Authorization` stays free for the gate.
+
 ## Template isolation
 
 Templates are code in a Chromium without a sandbox. In place: an origin allow list, a content

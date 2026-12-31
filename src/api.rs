@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use crate::config::Config;
 use crate::graphics;
 use crate::input::InputStats;
+use crate::monitor;
 use crate::program::Program;
 
 pub struct App {
@@ -28,6 +29,8 @@ pub struct App {
     pub backend_problem: Option<String>,
     /// Set by the watchdog when the program pipeline produces output.
     pub ready: std::sync::atomic::AtomicBool,
+    pub sampler: tokio::sync::Mutex<monitor::Sampler>,
+    pub started: std::time::Instant,
 }
 
 type Shared = State<Arc<App>>;
@@ -44,10 +47,10 @@ fn authorize(app: &App, headers: &HeaderMap) -> Result<(), Response> {
         )
             .into_response());
     };
-    let given = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "));
+    let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    // A platform sign-in in front of the service may need `Authorization` for itself.
+    let given = text("x-control-token")
+        .or_else(|| text(header::AUTHORIZATION.as_str()).and_then(|v| v.strip_prefix("Bearer ")));
     match given {
         Some(given) if same(given.as_bytes(), token.as_bytes()) => Ok(()),
         _ => Err(StatusCode::UNAUTHORIZED.into_response()),
@@ -110,7 +113,11 @@ async fn status(State(app): Shared, headers: HeaderMap) -> Response {
     if let Err(r) = authorize(&app, &headers) {
         return r;
     }
-    Json(json!({
+    Json(status_json(&app)).into_response()
+}
+
+fn status_json(app: &App) -> Value {
+    json!({
         "backend": app.backend,
         "backendProblem": app.backend_problem,
         "input": {
@@ -125,8 +132,88 @@ async fn status(State(app): Shared, headers: HeaderMap) -> Response {
             "state": app.graphics.state(),
         },
         "outputs": app.program.outputs.iter().map(|o| o.status()).collect::<Vec<_>>(),
-    }))
-    .into_response()
+    })
+}
+
+/// The address a sender or receiver connects to, and whether it was derived from the configured one.
+fn address(url: &str) -> Value {
+    match monitor::splice_peer(url) {
+        Some(peer) => json!({ "url": peer, "derived": true }),
+        None => json!({ "url": url, "derived": false }),
+    }
+}
+
+/// Everything the monitor page shows. The addresses carry passphrases: token only.
+async fn monitor_data(State(app): Shared, headers: HeaderMap) -> Response {
+    if let Err(r) = authorize(&app, &headers) {
+        return r;
+    }
+    let resources = app
+        .sampler
+        .lock()
+        .await
+        .sample(app.backend == "nvidia")
+        .await;
+    let age = app.input.last_video.lock().unwrap().map(|t| t.elapsed());
+    let mut data = status_json(&app);
+    data["version"] = json!(env!("CARGO_PKG_VERSION"));
+    data["uptimeSeconds"] = json!(app.started.elapsed().as_secs());
+    data["ready"] = json!(app.ready.load(Ordering::Relaxed));
+    data["format"] = json!(format!(
+        "{}x{}@{}",
+        app.cfg.size.width, app.cfg.size.height, app.cfg.fps
+    ));
+    data["input"]["frameAgeMs"] = json!(age.map(|a| a.as_millis() as u64));
+    data["input"]["address"] = address(&app.cfg.input_url);
+    for (i, out) in app.cfg.outputs.iter().enumerate() {
+        let entry = &mut data["outputs"][i];
+        entry["size"] = json!(format!("{}x{}", out.size.width, out.size.height));
+        entry["bitrateKbps"] = json!(out.bitrate_kbps);
+        entry["address"] = address(&out.url);
+    }
+    data["resources"] = resources;
+    data["log"] = monitor::log();
+    ([(header::CACHE_CONTROL, "no-store")], Json(data)).into_response()
+}
+
+async fn thumbnail(State(app): Shared, headers: HeaderMap, Path(name): Path<String>) -> Response {
+    if let Err(r) = authorize(&app, &headers) {
+        return r;
+    }
+    let thumbnailer = match name.as_str() {
+        "input" => &app.program.input_thumbnail,
+        "program" => &app.program.program_thumbnail,
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    match thumbnailer.as_ref().and_then(|t| t.latest()) {
+        Some((picture, age)) => (
+            [
+                (header::CONTENT_TYPE.as_str(), "video/h264".to_string()),
+                (header::CACHE_CONTROL.as_str(), "no-store".to_string()),
+                ("x-frame-age-ms", age.as_millis().to_string()),
+            ],
+            picture,
+        )
+            .into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    }
+}
+
+/// The page holds no data: it asks for the token and fetches everything with it.
+fn page(kind: &'static str, body: &'static str) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, kind),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+                 connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 pub fn control_router(app: Arc<App>) -> Router {
@@ -156,6 +243,16 @@ pub fn control_router(app: Arc<App>) -> Router {
             }),
         )
         .route("/status", get(status))
+        .route(
+            "/monitor",
+            get(|| async { page("text/html; charset=utf-8", include_str!("monitor.html")) }),
+        )
+        .route(
+            "/monitor/app.js",
+            get(|| async { page("text/javascript; charset=utf-8", include_str!("monitor.js")) }),
+        )
+        .route("/monitor/data", get(monitor_data))
+        .route("/monitor/thumbnail/{name}", get(thumbnail))
         .route("/graphics/load", post(load))
         .route("/graphics/update", post(update))
         .route("/graphics/{action}", post(action))

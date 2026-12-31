@@ -35,4 +35,23 @@ if [ "$GRAPHICS" = cef ]; then
 fi
 sleep "${DURATION:-12}"
 curl -fsS "${auth[@]}" http://127.0.0.1:18080/status >"$OUT/status.json"
+# Monitor: the page is open, its data and stills need the token. Stills are made once asked for.
+monitor=http://127.0.0.1:18080/monitor
+curl -fsS -o /dev/null "$monitor"
+curl -fsS -H 'X-Control-Token: smoke-token' -o /dev/null "$monitor/data"
+test "$(curl -s -o /dev/null -w '%{http_code}' "$monitor/data")" = 401
+test "$(curl -s -o /dev/null -w '%{http_code}' "$monitor/thumbnail/program")" = 401
+for name in input program; do
+  curl -fsS "${auth[@]}" -o /dev/null "$monitor/thumbnail/$name"
+done
+sleep 3
+for name in input program; do
+  curl -fsS "${auth[@]}" -o "$OUT/thumbnail-$name.h264" "$monitor/thumbnail/$name"
+  test -s "$OUT/thumbnail-$name.h264"
+done
+curl -fsS "${auth[@]}" "$monitor/data" >"$OUT/monitor.json"
+grep -q '"frameAgeMs":[0-9]' "$OUT/monitor.json"
+if [ -r /sys/fs/cgroup/cpu.stat ]; then
+  grep -q '"memoryBytes":[0-9]' "$OUT/monitor.json"
+fi
 ps -o pid,%cpu,rss,command -p "$SERVICE" >"$OUT/cpu.txt" || true

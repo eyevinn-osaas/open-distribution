@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open Distribution monitor</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f4f5f7; --card:#fff; --text:#16181d; --dim:#666d7a; --line:#dde0e6;
+    --ok:#177a3d; --warn:#9a6200; --bad:#c0262d; --bar:#3b6fd4; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1115; --card:#181b21; --text:#e8eaee; --dim:#9aa1ad;
+    --line:#2b2f38; --ok:#4cc77a; --warn:#e0a73a; --bad:#ff6b6f; --bar:#6c9bff; } }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,sans-serif; }
+  [hidden] { display:none !important; }
+  header { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:baseline; margin-bottom:12px; }
+  h1 { font-size:18px; margin:0; } h2 { font-size:13px; margin:0 0 8px; color:var(--dim); font-weight:600; }
+  .dim { color:var(--dim); } .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  .grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); margin-bottom:12px; }
+  section, form { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; min-width:0; }
+  canvas { display:block; width:100%; aspect-ratio:16/9; background:#000; border-radius:4px; margin-bottom:6px; }
+  .meter { margin-bottom:10px; } .meter div:first-child { display:flex; justify-content:space-between; gap:8px; }
+  .track { height:6px; background:var(--line); border-radius:3px; overflow:hidden; }
+  .track i { display:block; height:100%; background:var(--bar); }
+  .address { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:4px; }
+  code { flex:1 1 240px; min-width:0; overflow-wrap:anywhere; font-size:12px; }
+  button, input { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:4px 10px; }
+  button { cursor:pointer; }
+  ul { list-style:none; margin:0; padding:0; } li { padding:4px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+  li:first-child { border-top:0; }
+  .row { padding:8px 0; border-top:1px solid var(--line); } .row:first-of-type { border-top:0; padding-top:0; }
+  form { max-width:420px; } form input { width:100%; margin:8px 0; }
+</style>
+</head>
+<body>
+<header><h1>Open Distribution</h1><span id="summary" class="dim"></span><span id="link" class="bad"></span></header>
+
+<form id="login" hidden>
+  <label for="token">Control API token</label>
+  <input id="token" type="password" autocomplete="off" required>
+  <button>Show monitor</button>
+  <div id="loginError" class="bad"></div>
+</form>
+
+<main id="main" hidden>
+  <div class="grid">
+    <section><h2>Input</h2><canvas id="input" width="320" height="180"></canvas><div id="inputState"></div></section>
+    <section><h2>Program (all outputs)</h2><canvas id="program" width="320" height="180"></canvas><div id="programState"></div></section>
+    <section><h2>Resources</h2><div id="resources"></div></section>
+  </div>
+  <div class="grid">
+    <section><h2>Active alerts</h2><ul id="alerts"></ul></section>
+    <section><h2>Recent warnings and errors</h2><ul id="log"></ul></section>
+  </div>
+  <section><h2>SRT addresses</h2><div id="addresses"></div></section>
+</main>
+<script src="monitor/app.js"></script>
+</body>
+</html>
