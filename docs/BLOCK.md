@@ -26,7 +26,12 @@ Output1Url  srt://RELAY:PORT?streamid=%23!%3A%3Ar%3Dout1%2Cm%3Dpublish
 
 Add `&passphrase=...&latency=...` as needed and store the whole URL as a secret.
 
-## Verify on the GPU node (nothing here has run on a GPU yet)
+## Verify on the GPU node
+
+Tested on a GPU node: the NVIDIA backend, SRT in and out through srt-splice, the graphic burned
+into three renditions with the same PTS and IDR positions, the graphics API, and HLS from Open
+Origin. Not yet measured or tested: CPU, PCIe traffic and latency (step 5), 1080p50 with three
+outputs, and stopping the renderer (step 6). The full procedure:
 
 1. `docker run --rm --gpus all IMAGE gpu-check` prints `GPU pipeline works`, or the reason.
 2. Start with `VIDEO_BACKEND=nvidia`, so it cannot silently fall back.

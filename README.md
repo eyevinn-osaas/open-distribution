@@ -3,8 +3,9 @@
 GPU transcoder and [OGraf](https://ograf.ebu.io/) graphics burner. SRT or RTMP in, up to four
 synchronized SRT outputs with the graphics burned in. Runs as a Liivo block.
 
-**Status: first version.** The CPU path is tested end to end. The NVIDIA path is written but has
-**not yet run on a GPU**. See [docs/BLOCK.md](docs/BLOCK.md).
+**Status: first version.** Both the CPU and the NVIDIA path are tested, the latter on a GPU node,
+and so is the integration with [Open Origin](https://github.com/Eyevinn/open-origin). Performance
+has not been measured. See [docs/BLOCK.md](docs/BLOCK.md).
 
 ```
 SRT/RTMP ─► decode ─► compositor ─► per output: scale ─► H.264 ─► MPEG-TS ─► SRT
@@ -45,12 +46,19 @@ Also `/graphics/update`, `/graphics/stop`, `/graphics/play`, `/graphics/clear` a
 A monitor page with stills, resource use, warnings and the SRT addresses is at `/monitor`
 ([details](docs/BLOCK.md#monitor-page)).
 
+## Feeding Open Origin
+
+Give each rendition its own output and let [Open Origin](https://github.com/Eyevinn/open-origin)
+pull them as SRT caller, with [srt-splice](docs/BLOCK.md#srt-through-srt-splice) in between.
+Tested with a 720p25 input and three renditions, packaged to HLS. Leave this leg without
+`passphrase`: Open Origin cannot receive encrypted SRT through srt-splice.
+
 ## Limits of this version
 
 - Audio is re-encoded to AAC (no passthrough yet).
 - RTMP is pull only; there is no RTMP server.
 - Templates are code running in an unsandboxed Chromium. Load only templates you trust.
-- No SCTE-35 passthrough, no interlace, no Open Origin integration.
+- No SCTE-35 passthrough, no interlace.
 - Input and program clocks are not locked: expect an occasional repeated or dropped frame.
 
 ## More
