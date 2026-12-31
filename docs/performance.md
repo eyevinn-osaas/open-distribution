@@ -24,7 +24,10 @@ of zero, in a loop. Behind an SRT Splice relay a publisher stays in that state u
 arrives. Reproduced on a development machine with one 320x180 output: 80 % of a core against the
 relay, about 7 % once a receiver connected, 8 % without one with `wait-for-connection=true`.
 
+Verified on the L4 with the fix (image built from `c626a27`, no graphics): 0.25 to 0.26 cores with
+nobody receiving and 0.28 to 0.30 with all three outputs received. 148 s of each received output had
+no timestamp jumps.
+
 ## Not measured
 
-Animated graphics, end to end latency, a fix for the outputs on the GPU node, and how many
-renditions or channels fit on one card.
+Animated graphics, end to end latency, and how many renditions or channels fit on one card.
