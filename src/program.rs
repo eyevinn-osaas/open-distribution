@@ -28,6 +28,10 @@ pub struct Program {
     graphics_in: gst_app::AppSrc,
     pub outputs: Vec<Arc<Output>>,
     pub muxed_buffers: Arc<AtomicU64>,
+    /// Composed program frames.
+    pub frames: Arc<AtomicU64>,
+    /// Longest time from a frame's timestamp to it leaving the compositor, since last read.
+    compose_latency_ns: Arc<AtomicU64>,
     pub input_thumbnail: Option<Arc<Thumbnailer>>,
     pub program_thumbnail: Option<Arc<Thumbnailer>>,
 }
@@ -130,6 +134,9 @@ impl Program {
             outputs.push(output);
         }
 
+        let frames = Arc::new(AtomicU64::new(0));
+        let compose_latency_ns = Arc::new(AtomicU64::new(0));
+        let (count, latency) = (frames.clone(), compose_latency_ns.clone());
         let program_thumbnail = Thumbnailer::optional("program", backend, context);
         let stills = program_thumbnail.clone();
         gst_util::by_name(&pipeline, "stills")?
@@ -139,7 +146,16 @@ impl Program {
                 gst_app::AppSinkCallbacks::builder()
                     .new_sample(move |sink| {
                         let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
-                        if let (Some(stills), Some(buffer)) = (&stills, sample.buffer_owned()) {
+                        let Some(buffer) = sample.buffer_owned() else {
+                            return Ok(gst::FlowSuccess::Ok);
+                        };
+                        count.fetch_add(1, Ordering::Relaxed);
+                        let now = sink.current_running_time();
+                        if let (Some(now), Some(pts)) = (now, buffer.pts()) {
+                            latency
+                                .fetch_max(now.saturating_sub(pts).nseconds(), Ordering::Relaxed);
+                        }
+                        if let Some(stills) = &stills {
                             stills.offer(&buffer, sample.caps());
                         }
                         Ok(gst::FlowSuccess::Ok)
@@ -154,6 +170,8 @@ impl Program {
             graphics_in,
             outputs,
             muxed_buffers,
+            frames,
+            compose_latency_ns,
             input_thumbnail: Thumbnailer::optional("input", backend, context),
             program_thumbnail,
         };
@@ -166,6 +184,10 @@ impl Program {
             .context("cannot start the program pipeline")?;
         self.clear_graphics();
         Ok(())
+    }
+
+    pub fn take_compose_latency_ms(&self) -> f64 {
+        self.compose_latency_ns.swap(0, Ordering::Relaxed) as f64 / 1e6
     }
 
     pub fn running_time(&self) -> Option<gst::ClockTime> {

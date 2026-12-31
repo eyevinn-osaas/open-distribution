@@ -45,6 +45,14 @@ outputs, and stopping the renderer (step 6). The full procedure:
 Open points: whether the Ubuntu build of the `nvcodec` plugin and NVRTC work with the node's
 driver; whether decoder output crosses into the program pipeline without a copy; CEF sandboxing.
 
+## Measurements in the log
+
+Every `STATS_INTERVAL_SECONDS` (default 30, 0 is off) the service logs one `stats` line: CPU and
+memory of the container, the busiest threads, frame rates, the longest time from a frame's timestamp
+to it leaving the compositor, and with the GPU backend `nvidia-smi` utilization and PCIe traffic
+(whole card). The decoder and its output caps are logged when the input connects, which shows
+whether decoded video stays in GPU memory.
+
 ## Monitor page
 
 `GET /monitor` asks for `CONTROL_API_TOKEN` and then shows, every two seconds: stills of the input

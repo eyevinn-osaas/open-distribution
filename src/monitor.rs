@@ -164,12 +164,11 @@ fn parse_gpu(line: &str, fields: &[(&str, &str)]) -> Value {
     Value::Object(gpu)
 }
 
-async fn query_gpu(fields: &[(&str, &str)]) -> Option<Value> {
-    let query: Vec<&str> = fields.iter().map(|(q, _)| *q).collect();
+/// Standard output of `nvidia-smi`, or nothing if it fails or hangs.
+pub async fn nvidia_smi(args: &[&str]) -> Option<String> {
     let mut command = tokio::process::Command::new("nvidia-smi");
     command
-        .arg(format!("--query-gpu={}", query.join(",")))
-        .arg("--format=csv,noheader,nounits")
+        .args(args)
         .kill_on_drop(true)
         // The environment holds the secrets, and the renderer could read a child's.
         .env_clear();
@@ -185,7 +184,16 @@ async fn query_gpu(fields: &[(&str, &str)]) -> Option<Value> {
     if !output.status.success() {
         return None;
     }
-    let text = String::from_utf8(output.stdout).ok()?;
+    String::from_utf8(output.stdout).ok()
+}
+
+async fn query_gpu(fields: &[(&str, &str)]) -> Option<Value> {
+    let query: Vec<&str> = fields.iter().map(|(q, _)| *q).collect();
+    let text = nvidia_smi(&[
+        &format!("--query-gpu={}", query.join(",")),
+        "--format=csv,noheader,nounits",
+    ])
+    .await?;
     Some(parse_gpu(text.lines().next()?, fields))
 }
 

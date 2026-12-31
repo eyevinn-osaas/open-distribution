@@ -113,6 +113,16 @@ fn build(cfg: &Config, backend: VideoBackend) -> Result<gst::Pipeline> {
             bin.add_pad(&ghost)?;
             bin.sync_state_with_parent()?;
             pad.link(&ghost)?;
+            if sink == "video" {
+                pad.connect_notify(Some("caps"), |pad, _| {
+                    if let Some(caps) = pad.current_caps() {
+                        tracing::info!(%caps, "decoder output caps");
+                    }
+                });
+                if let Some(caps) = pad.current_caps() {
+                    tracing::info!(%caps, "decoder output caps");
+                }
+            }
             Ok(())
         })();
         match result {
@@ -158,6 +168,7 @@ fn forward(
     if is_video {
         if let Some(caps) = sample.caps() {
             if program.video_in.caps().as_ref().map(|c| c.as_ref()) != Some(caps) {
+                tracing::info!(%caps, "input video caps");
                 program.video_in.set_caps(Some(&caps.to_owned()));
             }
         }
@@ -198,6 +209,17 @@ fn connect_sink(
     );
 }
 
+/// Which decoder `decodebin` picked: a software decoder here costs CPU and a copy to the GPU.
+fn log_decoder(element: &gst::Element) {
+    let Some(factory) = element.factory() else {
+        return;
+    };
+    let klass = factory.metadata("klass").unwrap_or_default();
+    if klass.contains("Decoder") && klass.contains("Video") {
+        tracing::info!(decoder = %factory.name(), "video decoder");
+    }
+}
+
 fn run_once(
     cfg: &Config,
     backend: VideoBackend,
@@ -212,6 +234,7 @@ fn run_once(
     {
         let (program, timeline, stats) = (program.clone(), timeline.clone(), stats.clone());
         pipeline.connect_deep_element_added(move |_, _, element| {
+            log_decoder(element);
             connect_sink(element, &program, &timeline, buffer_ns, &stats)
         });
     }

@@ -36,6 +36,8 @@ pub enum GraphicsSource {
 pub struct Config {
     pub input_url: String,
     pub input_buffer_ms: u64,
+    /// Log measurements this often. 0 is off.
+    pub stats_interval_seconds: u32,
     pub size: Size,
     pub fps: u32,
     pub gop_seconds: u32,
@@ -144,6 +146,7 @@ impl Config {
         Ok(Self {
             input_url,
             input_buffer_ms: num("INPUT_BUFFER_MS", 400)? as u64,
+            stats_interval_seconds: num("STATS_INTERVAL_SECONDS", 30)?,
             size,
             fps,
             gop_seconds: num("GOP_SECONDS", 2)?.max(1),

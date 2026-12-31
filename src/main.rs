@@ -7,6 +7,7 @@ mod input;
 mod monitor;
 mod output;
 mod program;
+mod stats;
 mod thumbnail;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -120,6 +121,10 @@ async fn run() -> Result<()> {
         started: Instant::now(),
     });
     tokio::spawn(watchdog(app.clone()));
+    if cfg.stats_interval_seconds > 0 {
+        let interval = Duration::from_secs(cfg.stats_interval_seconds.into());
+        tokio::spawn(stats::run(app.clone(), interval));
+    }
 
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", cfg.http_port))
         .await
